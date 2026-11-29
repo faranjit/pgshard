@@ -1,11 +1,14 @@
 up:
 	docker compose up -d
 
+otel:
+	docker compose --profile otel up -d
+
 reset:
 	docker compose down -v && docker compose up -d
 
 dev:
-	PGSHARD_DEBUG=1 go run ./cmd/pgshard/main.go
+	PGSHARD_DEBUG=1 go run ./cmd/pgshard
 
 build:
 	go build ./...

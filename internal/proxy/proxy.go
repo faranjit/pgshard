@@ -186,7 +186,7 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 	started := time.Now()
 	queryCtx, span := otel.Tracer("pgshard").Start(context.Background(), "query")
 	defer span.End()
-	traceID := span.SpanContext().TraceID().String()
+	sc := span.SpanContext()
 
 	sql := msg.QueryString()
 	debugf("conn=%d raw=%q payload=%d", s.id, sql, len(msg.Payload))
@@ -216,7 +216,7 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 			Rows:        0,
 			SQL:         norm,
 			Fingerprint: fp,
-			TraceID:     traceID,
+			SpanContext: sc,
 		})
 		return sendErr
 	}
@@ -242,7 +242,7 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 			Rows:        0,
 			SQL:         norm,
 			Fingerprint: fp,
-			TraceID:     traceID,
+			SpanContext: sc,
 		})
 
 		return sendErr
@@ -267,7 +267,7 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 			Rows:        out.Rows,
 			SQL:         norm,
 			Fingerprint: fp,
-			TraceID:     traceID,
+			SpanContext: sc,
 		})
 		return err
 	}
@@ -305,7 +305,7 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 		Rows:        out.Rows,
 		SQL:         norm,
 		Fingerprint: fp,
-		TraceID:     traceID,
+		SpanContext: sc,
 	})
 
 	return err

@@ -24,6 +24,13 @@ services:
     volumes:
       - pgshard_data1:/var/lib/postgresql
       - ./init:/docker-entrypoint-initdb.d
+  otel-collector:
+    image: otel/opentelemetry-collector:0.166.0
+    profiles: [otel]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4318:4318"
 
 volumes:
   pgshard_data0:

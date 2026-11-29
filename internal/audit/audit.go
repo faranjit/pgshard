@@ -2,6 +2,8 @@ package audit
 
 import (
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -14,7 +16,7 @@ const (
 	RouteScatter = "scatter"
 )
 
-// Record is one decision. sql, fingerprint, and trace_id are later steps.
+// Record is one decision.
 type Record struct {
 	Conn        uint64
 	Agent       string
@@ -29,7 +31,8 @@ type Record struct {
 	Rows        int
 	SQL         string
 	Fingerprint string
-	TraceID     string
+	// SpanContext is the query's parent span.
+	SpanContext trace.SpanContext
 }
 
 // Outcome is what handleQuery cannot see in the error executeOn returns.

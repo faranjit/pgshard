@@ -13,6 +13,7 @@ import (
 	"github.com/faranjit/pgshard/internal/policy"
 	"github.com/faranjit/pgshard/internal/protocol"
 	"github.com/faranjit/pgshard/internal/router"
+	"go.opentelemetry.io/otel/log/noop"
 )
 
 // startSession runs a proxy session against shardAddr and returns the client end.
@@ -28,7 +29,7 @@ func startSessionTimeout(t *testing.T, shardAddr string, timeout time.Duration) 
 		QueryTimeout: timeout,
 		Shards:       []config.ShardConfig{{Name: "shard0", Addr: shardAddr}},
 	}
-	p := New(cfg, router.New("id", 1), policy.New(nil), audit.New())
+	p := New(cfg, router.New("id", 1), policy.New(nil), audit.New(noop.NewLoggerProvider()))
 
 	client, server := net.Pipe()
 	t.Cleanup(func() { client.Close() })

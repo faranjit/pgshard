@@ -27,9 +27,11 @@ Working:
 - A dead shard returns an error (`08006`) and the session stays open
 - A slow or paused shard fails after `query_timeout` (`57014`) instead of hanging
 
-- Audit log: one JSON line per allow, deny or reject, with agent, operation,
-  tables, shards and timing
-- OpenTelemetry traces for each query and each shard step, printed to stdout
+- Audit log: one JSON line per allow, deny or reject on stdout, with agent,
+  operation, tables, shards and timing. With an OTLP endpoint set, each record
+  is also exported as an OpenTelemetry log record linked to its trace
+- OpenTelemetry traces for each query and each shard step, on stdout, or over
+  OTLP HTTP when an endpoint is set
 
 Not working yet: everything in [Known limitations](#known-limitations).
 
@@ -62,6 +64,43 @@ CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL);
 
 Routing is `id % 2`, so `id=4` goes to shard0 and `id=7` goes to shard1. You can
 check by querying each shard directly on 5432 and 5433.
+
+## Exporting traces and audit logs
+
+With no OTLP endpoint set, nothing leaves the machine. Spans are printed to
+stdout and audit records are JSON lines on stdout.
+
+Set an endpoint and pgshard exports over OTLP HTTP. Any OTLP-compatible backend
+works. Configuration is the standard OpenTelemetry environment variables only:
+
+| Variable                             | Use                                |
+| ------------------------------------ | ---------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`        | Base URL for traces and logs       |
+| `OTEL_EXPORTER_OTLP_HEADERS`         | Auth token and other headers       |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Traces only. Full URL              |
+| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`   | Logs only. Full URL                |
+| `OTEL_EXPORTER_OTLP_LOGS_HEADERS`    | Logs only, e.g. a separate dataset |
+| `OTEL_SERVICE_NAME`                  | Defaults to `pgshard`              |
+
+Each signal is decided on its own. Traces go over OTLP if the base or the
+traces endpoint is set, and to stdout otherwise. Logs work the same way. The
+audit JSON line on stdout is always written.
+
+The exporter adds `/v1/traces` and `/v1/logs` to the base endpoint. A
+per-signal endpoint is used as is, so it needs the full path, for example
+`http://localhost:4318/v1/logs`.
+
+To see what pgshard sends, start the local collector. It prints every span and
+log record it receives:
+
+```
+docker compose --profile otel up -d
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 go run ./cmd/pgshard
+docker compose logs -f otel-collector
+```
+
+Each audit log record carries the trace ID and span ID of the query's root
+span, so a backend can open the trace from the record.
 
 ## Agent identity
 
@@ -221,6 +260,13 @@ These are real and mostly known:
 - **Policy matches bare names.** Allowing `users` also allows
   `other_schema.users`. Allowing `lower` also allows `myschema.lower`.
 - **Config does not reload.** Changing `pgshard.yaml` needs a restart.
+- **OTLP export is best effort.** Spans and audit records are batched and sent
+  off the query path, so a slow or stopped backend does not stall queries. The
+  cost is that they can be lost. A batch sent to a backend that refuses the
+  connection is dropped with no retry. When the queue (2048) is full, the
+  oldest records are dropped with no warning. On shutdown pgshard waits at most
+  5s per signal to flush, so 10s with both failing. The audit JSON line on stdout is the durable record. The log
+  exporter (`otlploghttp`) is not v1 yet, so its API may still change.
 - **Simple query protocol only.** Prepared statements and the extended query
   protocol are not implemented.
 - **No `BackendKeyData` or `ParameterStatus`.** `\conninfo` shows backend PID 0,

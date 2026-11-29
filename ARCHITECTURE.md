@@ -24,7 +24,7 @@ internal/router     pick a shard from the shard key     -> 0A000 on reject
   +-- keyed query     -> one shard, bytes forwarded back to the client
   +-- keyless SELECT  -> internal/scatter: fan out, buffer, merge
   |
-internal/audit      one JSON line per decision
+internal/audit      one JSON line per decision, and an OTel log record
 ```
 
 The proxy dials the backend per query. It replays the client's startup message
@@ -34,14 +34,14 @@ so the shard sees the same user, database and options, including the agent id.
 
 | Package             | Job                                                                 |
 | ------------------- | ------------------------------------------------------------------- |
-| `cmd/pgshard`       | Entry point. Loads config, wires audit, tracing and the proxy.      |
+| `cmd/pgshard`       | Entry point. Loads config, wires telemetry, audit and the proxy.    |
 | `internal/protocol` | Wire format: messages, startup, errors. Knows nothing about shards. |
 | `internal/agent`    | Agent identity from startup options.                                |
 | `internal/query`    | SQL parsing. One walk collects everything policy and router need.   |
 | `internal/policy`   | Per-agent allow rules. Deny by default once any agent is listed.    |
 | `internal/router`   | Shard selection and the plan for a statement.                       |
 | `internal/scatter`  | Concurrent fan-out, timeout, and merge with ORDER BY and LIMIT.     |
-| `internal/audit`    | Decision records, written by one goroutine through a channel.       |
+| `internal/audit`    | Decision records, written by one goroutine to stdout and OTel logs. |
 | `internal/proxy`    | Listener, session loop, query handling.                             |
 | `internal/config`   | YAML config. Unknown fields are rejected.                           |
 
@@ -79,14 +79,26 @@ timeout. If any shard fails, the siblings are cancelled and the query fails. A
 cross-shard `ORDER BY` is merged after each shard has sorted its own rows, and
 `LIMIT` cuts the merge. Streaming merge is future work.
 
-**Audit blocks rather than drops.** The audit channel has a fixed capacity. When
-it is full, the query path waits. A slow writer slows queries down, and a
-record is never lost. The audit line carries the normalized SQL (literals
-replaced by placeholders) and a fingerprint. Raw SQL goes only to the debug log,
-which is off by default.
+**Audit blocks rather than drops, on stdout.** The audit channel has a fixed
+capacity. When it is full, the query path waits, so a slow stdout writer slows
+queries down and a JSON line is never lost. The same goroutine also hands each
+record to the OTel log SDK. That only puts it on the SDK's own queue, which is
+exported from another goroutine, so a slow or stopped OTLP backend cannot fill
+the audit channel. The OTLP copy can be dropped. The stdout line cannot. The
+audit line carries the normalized SQL (literals replaced by placeholders) and
+a fingerprint. Raw SQL goes only to the debug log, which is off by default.
 
-**Tracing.** Each query gets a span and each shard step a child span. Spans are
-exported to stdout for now.
+**Tracing.** Each query gets a span and each shard step a child span. With no
+endpoint, spans are written to stdout as each one ends. With an OTLP endpoint,
+they are batched and exported every 5s. The audit record carries the root
+span's context, so the JSON line has its `trace_id` and the OTel log record
+links to the trace natively.
+
+**Shutdown.** On SIGINT or SIGTERM the listener closes and client connections
+are closed. Then the audit channel drains, and the log and trace providers
+flush what is still queued, logs first. Each gets its own 5s, so a flush stuck
+on one signal cannot use up the other's time. A backend that is down cannot
+hold the exit longer than 10s.
 
 ## Error codes
 
