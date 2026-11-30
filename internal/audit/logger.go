@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"log"
 	"log/slog"
 	"os"
 	"time"
@@ -72,7 +73,11 @@ func (l *Logger) emit(r Record) {
 		"fingerprint", r.Fingerprint,
 		"trace_id", r.SpanContext.TraceID().String(),
 	)
-	_ = l.log.Handler().Handle(context.Background(), rec)
+	if err := l.log.Handler().Handle(context.Background(), rec); err != nil {
+		// stdout is the durable record, so a lost line must not be silent.
+		// The OTel copy below may still reach the backend.
+		log.Printf("audit: stdout write failed: %v (conn=%d decision=%s trace_id=%s)", err, r.Conn, r.Decision, r.SpanContext.TraceID())
+	}
 
 	l.exportOtel(r)
 }

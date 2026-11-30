@@ -265,8 +265,11 @@ These are real and mostly known:
 - **OTLP export is best effort.** Spans and audit records are batched and sent
   off the query path, so a slow or stopped backend does not stall queries. The
   cost is that they can be lost. A batch sent to a backend that refuses the
-  connection is dropped with no retry. When the queue (2048) is full, the
-  oldest records are dropped with no warning. On shutdown pgshard waits at most
+  connection is dropped with no retry. When the queue (2048) is full:
+  - log records: the oldest are dropped, and a "dropped log records" warning
+    goes to stderr.
+  - spans: new spans are dropped with no warning.
+  On shutdown pgshard waits at most
   5s per signal to flush, so 10s with both failing. The audit JSON line on stdout is the durable record. The log
   exporter (`otlploghttp`) is not v1 yet, so its API may still change.
 - **Simple query protocol only.** Prepared statements and the extended query

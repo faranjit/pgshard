@@ -66,6 +66,9 @@ func main() {
 	// first use, so the choice is made here.
 	var logs otellog.LoggerProvider = noop.NewLoggerProvider()
 	if lp != nil {
+		// Verbosity 1 turns on OTel's Warn lines. The one that matters is
+		// "dropped log records" from the log batch processor when its queue is
+		// full. The trace batcher only reports drops at V(8), so this is for logs.
 		stdr.SetVerbosity(1)
 		logs = lp
 	}
