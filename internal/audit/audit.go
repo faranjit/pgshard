@@ -27,6 +27,7 @@ type Record struct {
 	Decision    string
 	Reason      string
 	SQLState    string
+	Timestamp   time.Time
 	Duration    time.Duration
 	Rows        int
 	SQL         string

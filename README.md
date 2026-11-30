@@ -100,7 +100,9 @@ docker compose logs -f otel-collector
 ```
 
 Each audit log record carries the trace ID and span ID of the query's root
-span, so a backend can open the trace from the record.
+span, so a backend can open the trace from the record. If only
+`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is set, spans still go to stdout, so the
+log records in the backend carry trace IDs whose traces are not there.
 
 ## Agent identity
 

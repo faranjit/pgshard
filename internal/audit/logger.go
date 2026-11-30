@@ -32,7 +32,12 @@ func New(lp otellog.LoggerProvider) *Logger {
 // Write blocks when the channel is full. That is the audit choice:
 // a slow writer stalls queries, and a line is not dropped.
 // OTel export behind it only queues, so it cannot fill the channel.
+// Write runs on the query path, so this is the time of the decision,
+// not of the later write to stdout.
 func (l *Logger) Write(r Record) {
+	if r.Timestamp.IsZero() {
+		r.Timestamp = time.Now()
+	}
 	l.ch <- r
 }
 
@@ -47,8 +52,11 @@ func (l *Logger) Close() {
 	close(l.ch)
 }
 
+// slog's Info stamps time.Now(), which here is when Run got to the record.
+// Building the slog.Record by hand puts the decision time in the "time" key.
 func (l *Logger) emit(r Record) {
-	l.log.Info("audit",
+	rec := slog.NewRecord(r.Timestamp, slog.LevelInfo, "audit", 0)
+	rec.Add(
 		"conn", r.Conn,
 		"agent", r.Agent,
 		"op", r.Op,
@@ -64,15 +72,17 @@ func (l *Logger) emit(r Record) {
 		"fingerprint", r.Fingerprint,
 		"trace_id", r.SpanContext.TraceID().String(),
 	)
+	_ = l.log.Handler().Handle(context.Background(), rec)
 
 	l.exportOtel(r)
 }
 
-// exportOTel sends r as an OTel log record. With the batch processor behind
+// exportOtel sends r as an OTel log record. With the batch processor behind
 // otelLog this only queues the record, so a slow backend never holds up Run.
 func (l *Logger) exportOtel(r Record) {
 	var rec otellog.Record
-	rec.SetTimestamp(time.Now())
+	rec.SetTimestamp(r.Timestamp)
+	rec.SetObservedTimestamp(time.Now())
 	rec.SetSeverity(otellog.SeverityInfo)
 	rec.SetSeverityText("INFO")
 	rec.SetBody(attribute.StringValue("audit"))

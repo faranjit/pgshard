@@ -57,6 +57,36 @@ func TestWriteDeny(t *testing.T) {
 	}
 }
 
+func TestWriteSetsTimestamp(t *testing.T) {
+	var buf bytes.Buffer
+	l := New(noop.NewLoggerProvider())
+	l.log = slog.New(slog.NewJSONHandler(&buf, nil))
+	done := make(chan struct{})
+
+	go func() {
+		l.Run()
+		close(done)
+	}()
+
+	before := time.Now()
+	l.Write(Record{Decision: DecisionAllow})
+	after := time.Now()
+	l.Close()
+	<-done
+
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := time.Parse(time.RFC3339Nano, got["time"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ts.Before(before) || ts.After(after) {
+		t.Errorf("time = %s, want between %s and %s", ts, before, after)
+	}
+}
+
 func TestWriteBlocksWhenFull(t *testing.T) {
 	l := New(noop.NewLoggerProvider())
 	l.log = slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -127,6 +157,7 @@ func TestExportOTel(t *testing.T) {
 		close(done)
 	}()
 
+	timestamp := time.Date(2026, 11, 30, 12, 0, 0, 123456789, time.UTC)
 	l.Write(Record{
 		Conn:        7,
 		Agent:       "reporting-bot",
@@ -136,6 +167,7 @@ func TestExportOTel(t *testing.T) {
 		Decision:    DecisionDeny,
 		Reason:      "operation not allowed for this agent: DELETE",
 		SQLState:    "42501",
+		Timestamp:   timestamp,
 		Duration:    1500 * time.Microsecond,
 		SQL:         "DELETE FROM users WHERE id = $1",
 		SpanContext: sc,
@@ -154,8 +186,11 @@ func TestExportOTel(t *testing.T) {
 	if rec.Body().AsString() != "audit" || rec.Severity() != otellog.SeverityInfo {
 		t.Errorf("body = %v, severity = %v", rec.Body(), rec.Severity())
 	}
-	if rec.Timestamp().IsZero() {
-		t.Error("timestamp not set")
+	if !rec.Timestamp().Equal(timestamp) {
+		t.Errorf("timestamp = %s, want %s", rec.Timestamp(), timestamp)
+	}
+	if rec.ObservedTimestamp().IsZero() {
+		t.Error("observed timestamp not set")
 	}
 
 	got := map[string]attribute.Value{}
@@ -198,5 +233,15 @@ func TestExportOTel(t *testing.T) {
 
 	if !strings.Contains(buf.String(), `"trace_id":"0102030405060708090a0b0c0d0e0f10"`) {
 		t.Errorf("JSON line trace_id: %s", buf.String())
+	}
+
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatal(err)
+	}
+
+	jsonTime, err := time.Parse(time.RFC3339Nano, line["time"].(string))
+	if err != nil || !jsonTime.Equal(timestamp) {
+		t.Errorf("JSON time = %v (%v), want %s", line["time"], err, timestamp)
 	}
 }
