@@ -281,8 +281,13 @@ These are real and mostly known:
 
 ## Roadmap
 
-Planned work is tracked in GitHub Issues. Next up: config reload, rate limiting
-per agent, backend connection pooling, and the extended query protocol.
+Planned work is tracked in GitHub Issues. The `now` label is work in
+progress. The `later` label waits until the cloud run is written up.
+
+Next is a cloud run: CI/CD, infrastructure as code, and k3s on one VM.
+After that, reusing backend connections is likely first. On a warm keyed
+query, connecting to the shard takes about 75% of the time, and the
+startup replay alone costs more than twice the query.
 
 ## Layout
 
