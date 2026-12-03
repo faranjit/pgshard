@@ -318,9 +318,9 @@ internal/scatter   fan-out and merge for keyless SELECTs
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `go test ./...` before sending a
-change, and check anything that touches the wire with a real `psql` client.
-New dependencies need a reason, so please open an issue first.
+Issues and pull requests are welcome. The [contributing guide](CONTRIBUTING.md)
+explains how to run the checks, verify wire changes with `psql`, discuss new
+dependencies and send a pull request.
 
 ## License
 
