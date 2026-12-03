@@ -1,0 +1,52 @@
+x-postgres: &postgres postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+
+x-shard: &shard
+  image: *postgres
+  environment:
+    POSTGRES_USER: pgshard
+    POSTGRES_DB: pgshard_dev
+    POSTGRES_HOST_AUTH_METHOD: trust
+  volumes:
+    - ../init:/docker-entrypoint-initdb.d:ro
+  tmpfs:
+    - /var/lib/postgresql
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pgshard", "-d", "pgshard_dev"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+
+services:
+  shard0: *shard
+  shard1: *shard
+
+  proxy:
+    image: golang:1.26.5-bookworm@sha256:53eeac89074db483fdf0ab3be1df32bf6e47562263d2d0d6baa7f26acb4957dd
+    working_dir: /src
+    volumes:
+      - ..:/src:ro
+    command: ["go", "run", "-buildvcs=false", "./cmd/pgshard", "-config", "bench/pgshard.yaml"]
+    depends_on:
+      shard0:
+        condition: service_healthy
+      shard1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/6161"]
+      interval: 3s
+      timeout: 2s
+      start_period: 3m
+      retries: 60
+
+  bench:
+    image: *postgres
+    environment:
+      PGUSER: pgshard
+      PGDATABASE: pgshard_dev
+      PGSSLMODE: disable
+    volumes:
+      - .:/bench:ro
+    entrypoint: ["sh", "/bench/measure.sh"]
+    depends_on:
+      proxy:
+        condition: service_healthy

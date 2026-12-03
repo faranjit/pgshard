@@ -71,6 +71,9 @@ CREATE TABLE users (id BIGINT PRIMARY KEY, name TEXT NOT NULL);
 Routing is `id % 2`, so `id=4` goes to shard0 and `id=7` goes to shard1. You can
 check by querying each shard directly on 5432 and 5433.
 
+For a direct-to-shard versus through-proxy latency and throughput comparison, run
+`make bench`. The [benchmark guide](bench/README.md) has the workload and a measured baseline.
+
 ## Exporting traces and audit logs
 
 With no OTLP endpoint set, nothing leaves the machine. Spans are printed to

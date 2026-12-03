@@ -1,0 +1,14 @@
+listen_addr: ":6161"
+shard_key: id
+query_timeout: 5s
+
+shards:
+  - name: shard0
+    addr: shard0:5432
+  - name: shard1
+    addr: shard1:5432
+
+agents:
+  - id: "-"
+    operations: [SELECT]
+    tables: [users]
