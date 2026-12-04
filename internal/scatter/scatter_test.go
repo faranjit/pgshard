@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/faranjit/pgshard/internal/audit"
 	"github.com/faranjit/pgshard/internal/config"
 	"github.com/faranjit/pgshard/internal/protocol"
 	"github.com/faranjit/pgshard/internal/query"
@@ -516,6 +517,42 @@ func TestExecuteShardErrorFailsQuery(t *testing.T) {
 	}
 	if msgs[0].Type != protocol.MsgErrorResponse {
 		t.Fatalf("got %q, want ErrorResponse", msgs[0].Type)
+	}
+}
+
+func TestExecuteShardErrorRecordsSQLState(t *testing.T) {
+	s0 := startShard(t, canned{tableOID: 11, rows: []string{"a"}, tag: "SELECT 1"})
+	s1 := startShard(t, canned{errMsg: protocol.ErrorResponse("42P01", "relation \"secret_literal\" missing")})
+
+	client, server := net.Pipe()
+	t.Cleanup(func() { client.Close(); server.Close() })
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	outCh := make(chan audit.Outcome, 1)
+	go func() {
+		out, _ := Execute(ctx, Request{
+			Shards: []config.ShardConfig{
+				{Name: "s0", Addr: s0},
+				{Name: "s1", Addr: s1},
+			},
+			Startup: testStartup(),
+			Query:   &protocol.Message{Type: protocol.MsgQuery, Payload: []byte("SELECT name FROM users\x00")},
+			Client:  server,
+			Limit:   -1,
+		})
+		outCh <- out
+	}()
+
+	readUntilReady(t, client)
+	out := <-outCh
+	if out.SQLState != "42P01" {
+		t.Fatalf("SQLState = %q, want 42P01", out.SQLState)
+	}
+	if strings.Contains(out.Reason, "secret_literal") {
+		t.Fatalf("reason copies the backend message: %q", out.Reason)
 	}
 }
 

@@ -435,7 +435,13 @@ func outcomeFrom(err error) audit.Outcome {
 	}
 
 	if fe.message == "" {
-		return audit.Outcome{Reason: fe.Error()}
+		// The backend message can carry literals, so only its SQLSTATE is
+		// recorded. The reason stays fixed text.
+		out := audit.Outcome{Reason: fe.Error()}
+		if fe.backend != nil {
+			out.SQLState = protocol.ErrorCode(fe.backend)
+		}
+		return out
 	}
 
 	return audit.Outcome{SQLState: fe.code, Reason: fe.message}
