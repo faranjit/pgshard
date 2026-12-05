@@ -1,5 +1,1 @@
-/.github/  @faranjit
-/Makefile  @faranjit
-/go.mod    @faranjit
-/go.sum    @faranjit
-/bench/    @faranjit
+/.github/ /Makefile /go.mod /go.sum /bench/ @faranjit
