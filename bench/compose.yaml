@@ -21,7 +21,7 @@ services:
   shard1: *shard
 
   proxy:
-    image: golang:1.26.5-bookworm@sha256:53eeac89074db483fdf0ab3be1df32bf6e47562263d2d0d6baa7f26acb4957dd
+    image: golang:1.26.11-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
     working_dir: /src
     volumes:
       - ..:/src:ro
