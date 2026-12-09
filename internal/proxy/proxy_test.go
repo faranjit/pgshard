@@ -442,18 +442,19 @@ func TestParseErrorAudit(t *testing.T) {
 		client  string // part of the message the client gets
 		reason  string // audit reason and span status
 		literal string // must not reach the audit record or the span
+		code    string // SQLSTATE in the reply, the span and the record
 	}{
 		{"literal is the bad token", "SELECT * FROM users WHERE ssn = '123-45-6789' '987-65-4321'",
-			`syntax error at or near "'987-65-4321'"`, "cannot parse query", "987-65-4321"},
+			`syntax error at or near "'987-65-4321'"`, "cannot parse query", "987-65-4321", protocol.SQLStateSyntaxError},
 		{"unterminated string", "SELECT * FROM users WHERE ssn = '123-45-6789",
-			`unterminated quoted string at or near "'123-45-6789"`, "cannot parse query", "123-45-6789"},
+			`unterminated quoted string at or near "'123-45-6789"`, "cannot parse query", "123-45-6789", protocol.SQLStateSyntaxError},
 		// The parser stops at the end here, so its message holds no literal.
 		// On its own this case would not catch a leak.
 		{"end of input", "SELECT * FROM users WHERE ssn = '123-45-6789' AND",
-			"syntax error at end of input", "cannot parse query", "123-45-6789"},
+			"syntax error at end of input", "cannot parse query", "123-45-6789", protocol.SQLStateSyntaxError},
+		// Multiple statements stay a deliberate reject, so they keep 0A000.
 		{"multiple statements", "SELECT * FROM users WHERE ssn = '123-45-6789'; SELECT 1",
-			query.ErrMultiStatement.Error(), query.ErrMultiStatement.Error(), "123-45-6789"},
-		{"empty", "", query.ErrEmptyQuery.Error(), query.ErrEmptyQuery.Error(), ""},
+			query.ErrMultiStatement.Error(), query.ErrMultiStatement.Error(), "123-45-6789", protocol.SQLStateFeatureNotSupported},
 	}
 
 	for _, tt := range tests {
@@ -479,8 +480,8 @@ func TestParseErrorAudit(t *testing.T) {
 
 			sendQuery(t, c, tt.sql)
 			msgs := expectTypes(t, c, protocol.MsgErrorResponse, protocol.MsgReadyForQuery)
-			if code := protocol.ErrorCode(msgs[0]); code != protocol.SQLStateFeatureNotSupported {
-				t.Errorf("client sqlstate = %q, want %q", code, protocol.SQLStateFeatureNotSupported)
+			if code := protocol.ErrorCode(msgs[0]); code != tt.code {
+				t.Errorf("client sqlstate = %q, want %q", code, tt.code)
 			}
 			if !bytes.Contains(msgs[0].Payload, []byte(tt.client)) {
 				t.Errorf("client message %q does not contain %q", msgs[0].Payload, tt.client)
@@ -501,7 +502,7 @@ func TestParseErrorAudit(t *testing.T) {
 			for k, want := range map[string]string{
 				"agent":    agent.Anonymous,
 				"decision": audit.DecisionReject,
-				"sqlstate": protocol.SQLStateFeatureNotSupported,
+				"sqlstate": tt.code,
 			} {
 				if spanAttrs[k] != want {
 					t.Errorf("span %s = %q, want %q", k, spanAttrs[k], want)
@@ -525,7 +526,7 @@ func TestParseErrorAudit(t *testing.T) {
 			})
 			for k, want := range map[string]string{
 				"decision":    audit.DecisionReject,
-				"sqlstate":    protocol.SQLStateFeatureNotSupported,
+				"sqlstate":    tt.code,
 				"reason":      tt.reason,
 				"route":       audit.RouteNone,
 				"op":          "",
@@ -547,4 +548,50 @@ func TestParseErrorAudit(t *testing.T) {
 			expectTypes(t, c, protocol.MsgCommandComplete, protocol.MsgReadyForQuery)
 		})
 	}
+}
+
+// Postgres answers an empty query with EmptyQueryResponse and ReadyForQuery,
+// not an error. The message is still audited, as an allow with no SQLSTATE.
+func TestEmptyQueryReply(t *testing.T) {
+	exp := &memExporter{}
+	logs := audit.New(sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp))))
+	go logs.Run()
+
+	cfg := &config.Config{
+		ShardKey:     "id",
+		QueryTimeout: 5 * time.Second,
+		Shards:       []config.ShardConfig{{Name: "shard0", Addr: errorShard(t, protocol.CommandComplete("SELECT 0"), false)}},
+	}
+	c := startSessionWith(t, New(cfg, router.New("id", 1), policy.New(nil), logs))
+
+	empty := []string{"", "   ", "-- nothing to run\n"}
+	for _, sql := range empty {
+		sendQuery(t, c, sql)
+		expectTypes(t, c, protocol.MsgEmptyQueryResponse, protocol.MsgReadyForQuery)
+	}
+
+	for i := range empty {
+		record := waitRecord(t, exp, i)
+		got := map[string]attribute.Value{}
+		record.WalkAttributes(func(kv attribute.KeyValue) bool {
+			got[string(kv.Key)] = kv.Value
+			return true
+		})
+		for k, want := range map[string]string{
+			"decision":    audit.DecisionAllow,
+			"sqlstate":    "",
+			"reason":      "",
+			"route":       audit.RouteNone,
+			"sql":         "",
+			"fingerprint": "",
+		} {
+			if v, ok := got[k]; !ok || v.AsString() != want {
+				t.Errorf("record %d: audit %s = %q (present %v), want %q", i, k, v.AsString(), ok, want)
+			}
+		}
+	}
+
+	// The session stays open after an empty query.
+	sendQuery(t, c, "SELECT * FROM users WHERE id = 1")
+	expectTypes(t, c, protocol.MsgCommandComplete, protocol.MsgReadyForQuery)
 }

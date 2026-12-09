@@ -30,9 +30,12 @@ Working:
 - Audit log: one JSON line per allow, deny or reject on stdout, with agent,
   operation, tables, shards and timing in microseconds (`duration_us`). A
   keyed query the shard rejects is still an allow, with the shard's SQLSTATE.
-  A query that does not parse, is empty, or holds more than one statement
-  is a reject with a fixed reason and no SQL, because the parser's message
-  can quote a literal from the query. The client still gets the full message.
+  A query that does not parse, or holds more than one statement, is a reject
+  with a fixed reason and no SQL, because the parser's message can quote a
+  literal from the query. The client still gets the full message. An empty
+  query is not an error: it is an allow with no SQLSTATE, no SQL and no
+  reason, because no statement was parsed, and the client gets
+  `EmptyQueryResponse` then `ReadyForQuery`.
   With an OTLP endpoint set, each record is also exported as an
   OpenTelemetry log record linked to its trace
 - OpenTelemetry traces for each query and each shard step, on stdout, or over

@@ -24,6 +24,17 @@ var (
 	ErrMultiStatement = errors.New("multiple statements in one message are not supported")
 )
 
+// SyntaxError is a statement the PostgreSQL parser rejected. It is separate
+// from ErrEmptyQuery and ErrMultiStatement so a caller can answer a syntax
+// error with SQLSTATE 42601 instead of the generic feature-not-supported code.
+type SyntaxError struct {
+	Err error
+}
+
+func (e *SyntaxError) Error() string { return e.Err.Error() }
+
+func (e *SyntaxError) Unwrap() error { return e.Err }
+
 type Statement struct {
 	SQL           string
 	Node          *pg_query.Node
@@ -58,7 +69,7 @@ type Statement struct {
 func Parse(sql string) (*Statement, error) {
 	tree, err := pg_query.Parse(sql)
 	if err != nil {
-		return nil, fmt.Errorf("parse query: %w", err)
+		return nil, fmt.Errorf("parse query: %w", &SyntaxError{Err: err})
 	}
 
 	switch len(tree.Stmts) {

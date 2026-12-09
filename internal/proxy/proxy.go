@@ -193,22 +193,46 @@ func (s *session) handleQuery(msg *protocol.Message) error {
 
 	stmt, err := query.Parse(sql)
 	if err != nil {
+		// An empty query is not an error in Postgres: it answers with
+		// EmptyQueryResponse, then ReadyForQuery. The record is still written,
+		// so the trail shows the message arrived and no statement ran.
+		if errors.Is(err, query.ErrEmptyQuery) {
+			sendErr := s.send(protocol.EmptyQueryResponse())
+			if sendErr == nil {
+				sendErr = s.send(protocol.ReadyForQuery(protocol.TxIdle))
+			}
+			s.recordQuery(span, started, audit.Record{
+				Conn:        s.id,
+				Agent:       s.agentID,
+				Route:       audit.RouteNone,
+				Decision:    audit.DecisionAllow,
+				SpanContext: sc,
+			}, sendErr)
+			return sendErr
+		}
+
 		// The parser quotes the token it stopped at, which can be a literal from the query.
 		// The client sent that SQL, so it gets the full text. The record and span get fixed text.
 		// There is no tree, so sql and fingerprint stay empty.
+		// A statement the parser rejected is a syntax error and gets 42601.
+		// Multiple statements stay a deliberate reject, so they keep 0A000.
+		code := protocol.SQLStateFeatureNotSupported
 		reason := "cannot parse query"
-		if errors.Is(err, query.ErrEmptyQuery) || errors.Is(err, query.ErrMultiStatement) {
+		var syntaxErr *query.SyntaxError
+		if errors.As(err, &syntaxErr) {
+			code = protocol.SQLStateSyntaxError
+		} else if errors.Is(err, query.ErrMultiStatement) {
 			reason = err.Error()
 		}
 
-		sendErr := s.fail(protocol.SQLStateFeatureNotSupported, err.Error())
+		sendErr := s.fail(code, err.Error())
 		s.recordQuery(span, started, audit.Record{
 			Conn:        s.id,
 			Agent:       s.agentID,
 			Route:       audit.RouteNone,
 			Decision:    audit.DecisionReject,
 			Reason:      reason,
-			SQLState:    protocol.SQLStateFeatureNotSupported,
+			SQLState:    code,
 			SpanContext: sc,
 		}, sendErr)
 		return sendErr

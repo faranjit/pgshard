@@ -48,6 +48,7 @@ const (
 
 	// SQLSTATE codes used by the proxy.
 	SQLStateFeatureNotSupported = "0A000"
+	SQLStateSyntaxError         = "42601"
 	SQLStateConnectionFailure   = "08006"
 	SQLStateQueryCanceled       = "57014"
 	SQLStateInsufficientPriv    = "42501"
@@ -232,6 +233,12 @@ func DrainUntilReady(backend io.Reader) (*Message, error) {
 
 func ReadyForQuery(status byte) *Message {
 	return &Message{Type: MsgReadyForQuery, Payload: []byte{status}}
+}
+
+// EmptyQueryResponse builds an 'I' message. Postgres sends it instead of an
+// error when the query string holds no statement, then ReadyForQuery.
+func EmptyQueryResponse() *Message {
+	return &Message{Type: MsgEmptyQueryResponse}
 }
 
 // ErrorResponse builds an 'E' message. code is a SQLSTATE, e.g. "0A000".

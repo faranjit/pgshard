@@ -6,6 +6,43 @@ import (
 	"testing"
 )
 
+// A syntax error is told apart from the other parse failures, so the proxy can
+// answer it with 42601 instead of the generic feature-not-supported code.
+func TestParseErrorKinds(t *testing.T) {
+	tests := []struct {
+		sql    string
+		empty  bool
+		multi  bool
+		syntax bool
+	}{
+		{"SELECT * FROM t WHERE ssn = 'x' 'y'", false, false, true},
+		{"SELECT * FROM t WHERE ssn = 'x", false, false, true},
+		{"SELECT * FROM t WHERE", false, false, true},
+		{"", true, false, false},
+		{"   ", true, false, false},
+		{"SELECT 1; SELECT 2", false, true, false},
+	}
+
+	for _, tt := range tests {
+		_, err := Parse(tt.sql)
+		if err == nil {
+			t.Errorf("Parse(%q) error = nil, want a parse error", tt.sql)
+			continue
+		}
+
+		if got := errors.Is(err, ErrEmptyQuery); got != tt.empty {
+			t.Errorf("Parse(%q) ErrEmptyQuery = %v, want %v", tt.sql, got, tt.empty)
+		}
+		if got := errors.Is(err, ErrMultiStatement); got != tt.multi {
+			t.Errorf("Parse(%q) ErrMultiStatement = %v, want %v", tt.sql, got, tt.multi)
+		}
+		var syntaxErr *SyntaxError
+		if got := errors.As(err, &syntaxErr); got != tt.syntax {
+			t.Errorf("Parse(%q) SyntaxError = %v, want %v", tt.sql, got, tt.syntax)
+		}
+	}
+}
+
 func TestParse(t *testing.T) {
 	tests := []struct {
 		sql    string
