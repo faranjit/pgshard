@@ -35,3 +35,12 @@ go.work.sum
 .claude/
 AGENTS.md
 CLAUDE.md
+
+# Terraform: provider cache, local state, backend settings (bucket name holds the account id).
+# The lock file stays tracked: it pins provider hashes.
+.terraform/
+*.tfstate
+*.tfstate.*
+backend.hcl
+crash.log
+*.tfplan
