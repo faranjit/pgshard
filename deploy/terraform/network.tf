@@ -47,3 +47,23 @@ resource "aws_route_table_association" "public" {
   subnet_id      = aws_subnet.public.id
   route_table_id = aws_route_table.public.id
 }
+
+# No ingress rules: nothing reaches the node from outside.
+# Shell and kubectl go through SSM Session Manager, which the node opens outbound.
+resource "aws_security_group" "node" {
+  name        = "pgshard-node"
+  description = "pgshard node: no ingress, all egress"
+  vpc_id      = aws_vpc.main.id
+
+  tags = {
+    Name = "pgshard-node"
+  }
+}
+
+# Egress for image pulls, the SSM agent and OTLP export.
+resource "aws_vpc_security_group_egress_rule" "node_all" {
+  security_group_id = aws_security_group.node.id
+  description       = "All outbound IPv4"
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
