@@ -48,6 +48,7 @@ Every command below runs in this directory with your profile set:
 ```sh
 cd deploy/terraform
 export AWS_PROFILE=<your-profile>
+export AWS_REGION=eu-central-1    # the region variable; the aws commands below use it
 ```
 
 ## State bucket (once per account)
@@ -64,6 +65,26 @@ aws s3api put-bucket-versioning --bucket "$BUCKET" \
 aws s3api put-public-access-block --bucket "$BUCKET" \
   --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+Versioning keeps every old state, so a broken apply can be rolled back. Expire
+old versions after 90 days, and clean up uploads that never finished:
+
+```sh
+aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" \
+  --lifecycle-configuration '{"Rules":[{"ID":"expire-old-state","Status":"Enabled","Filter":{},
+  "NoncurrentVersionExpiration":{"NoncurrentDays":90},
+  "AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}'
+```
+
+The state holds resource ids and the rendered user data. Refuse any access that
+is not over TLS:
+
+```sh
+aws s3api put-bucket-policy --bucket "$BUCKET" --policy '{"Version":"2012-10-17",
+  "Statement":[{"Sid":"DenyInsecureTransport","Effect":"Deny","Principal":"*","Action":"s3:*",
+  "Resource":["arn:aws:s3:::'"$BUCKET"'","arn:aws:s3:::'"$BUCKET"'/*"],
+  "Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}'
 ```
 
 New buckets are encrypted with SSE-S3 by default. Then point Terraform at it:
