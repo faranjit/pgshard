@@ -1,0 +1,26 @@
+#!/bin/bash
+# Installs a pinned k3s server on first boot. node.tf renders this with templatefile.
+# cloud-init runs it once, as root. Output goes to /var/log/cloud-init-output.log.
+set -euo pipefail
+
+installer=/root/k3s-install.sh
+
+# The installer comes from the k3s repo at the release tag, not from get.k3s.io,
+# and must match the hash pinned in Terraform. A mismatch stops here, before it runs.
+curl -fsSL --retry 5 --retry-connrefused -o "$installer" \
+  "https://raw.githubusercontent.com/k3s-io/k3s/${replace(k3s_version, "+", "%2B")}/install.sh"
+echo "${install_sha256}  $installer" | sha256sum -c -
+
+# The installer downloads from GitHub releases without retries, and early in boot
+# a single failed request is enough to stop it. Try it a few times.
+# Nothing is exposed from the node, so no ingress controller and no service load balancer.
+for attempt in 1 2 3 4 5; do
+  if INSTALL_K3S_VERSION='${k3s_version}' \
+    INSTALL_K3S_EXEC='server --disable traefik --disable servicelb --write-kubeconfig-mode 0600' \
+    sh "$installer"; then
+    exit 0
+  fi
+  echo "k3s install attempt $attempt failed, retrying in 10s" >&2
+  sleep 10
+done
+exit 1
