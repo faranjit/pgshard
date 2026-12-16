@@ -165,6 +165,11 @@ To check nothing tagged is left:
 aws resourcegroupstaggingapi get-resources --tag-filters Key=project,Values=pgshard
 ```
 
+This list lags behind deletes: it can show volumes, instances and rules for
+hours after they are gone. Check anything it lists directly, for example
+`aws ec2 describe-volumes --volume-ids <id>` should say `InvalidVolume.NotFound`,
+and a terminated instance shows `terminated` or is not returned at all.
+
 ## Limits
 
 - One node. Proxy, shards and agents stop together when it does.
