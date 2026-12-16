@@ -109,6 +109,107 @@ func serveProxy(t *testing.T, p *Proxy) (string, context.CancelFunc, <-chan erro
 	return ln.Addr().String(), cancel, done
 }
 
+// testProxy builds a proxy with one shard at shardAddr, no policy and no audit export.
+func testProxy(shardAddr string, timeout time.Duration) *Proxy {
+	cfg := &config.Config{
+		ShardKey:     "id",
+		QueryTimeout: timeout,
+		Shards:       []config.ShardConfig{{Name: "shard0", Addr: shardAddr}},
+	}
+	return New(cfg, router.New("id", 1), policy.New(nil), audit.New(noop.NewLoggerProvider()))
+}
+
+// dialProxy connects to addr over TCP and runs startup.
+func dialProxy(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	clientStartup(t, c)
+	return c
+}
+
+// expectAdminShutdown reads a FATAL 57P01 and then the end of the stream.
+// That is what Postgres sends on fast shutdown before it closes the socket.
+func expectAdminShutdown(t *testing.T, c net.Conn) {
+	t.Helper()
+	msgs := expectTypes(t, c, protocol.MsgErrorResponse)
+	if code := protocol.ErrorCode(msgs[0]); code != protocol.SQLStateAdminShutdown {
+		t.Fatalf("sqlstate = %q, want %q", code, protocol.SQLStateAdminShutdown)
+	}
+	if !bytes.Contains(msgs[0].Payload, []byte("VFATAL\x00")) {
+		t.Fatalf("severity is not FATAL: %q", msgs[0].Payload)
+	}
+	if msg, err := protocol.ReadMessage(c); !errors.Is(err, io.EOF) {
+		t.Fatalf("after 57P01: got %v, err %v, want EOF", msg, err)
+	}
+}
+
+// waitConns waits until p tracks n open client conns. net.Dial returns once the kernel has finished the handshake,
+// which can be before Accept, so a test that cancels right after dialing would race the accept loop.
+func waitConns(t *testing.T, p *Proxy, n int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		got := len(p.conns)
+		p.mu.Unlock()
+		if got == n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("proxy never had %d open conns", n)
+}
+
+// slowShard accepts one connection, completes startup, and answers the first query after delay.
+// arrived is closed when the query reaches the shard, so a test can start shutdown while that query is in flight.
+func slowShard(t *testing.T, delay time.Duration) (string, <-chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	arrived := make(chan struct{})
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := protocol.ReadStartup(conn); err != nil {
+			return
+		}
+		protocol.WriteMessage(conn, protocol.AuthenticationOk())
+		protocol.WriteMessage(conn, protocol.ReadyForQuery(protocol.TxIdle))
+		if _, err := protocol.ReadMessage(conn); err != nil {
+			return
+		}
+		close(arrived)
+		time.Sleep(delay)
+		protocol.WriteMessage(conn, protocol.CommandComplete("SELECT 0"))
+		protocol.WriteMessage(conn, protocol.ReadyForQuery(protocol.TxIdle))
+	}()
+	return ln.Addr().String(), arrived
+}
+
+// waitServe waits for Serve to return nil within d.
+func waitServe(t *testing.T, done <-chan error, d time.Duration) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve returned %v, want nil", err)
+		}
+	case <-time.After(d):
+		t.Fatalf("Serve did not return within %s", d)
+	}
+}
+
 func sendQuery(t *testing.T, c net.Conn, sql string) {
 	t.Helper()
 	msg := &protocol.Message{Type: protocol.MsgQuery, Payload: []byte(sql + "\x00")}
@@ -206,6 +307,70 @@ func TestServeReturnsOnCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after cancel")
 	}
+}
+
+// An idle session at shutdown gets FATAL 57P01, as from Postgres fast shutdown, so the client knows to reconnect.
+// Before the drain, the socket just closed with no message.
+func TestShutdownIdleSessionGetsAdminShutdown(t *testing.T) {
+	p := testProxy("127.0.0.1:1", 5*time.Second)
+	addr, cancel, done := serveProxy(t, p)
+	c := dialProxy(t, addr)
+
+	cancel()
+	expectAdminShutdown(t, c)
+	waitServe(t, done, time.Second)
+}
+
+// A query in flight at shutdown finishes: the client gets the result and ReadyForQuery, and only then FATAL 57P01.
+// The shard's delay is well under query_timeout, so a timeout cannot be what ends the query.
+func TestShutdownFinishesQueryInFlight(t *testing.T) {
+	shard, arrived := slowShard(t, 300*time.Millisecond)
+	p := testProxy(shard, 5*time.Second)
+	addr, cancel, done := serveProxy(t, p)
+	c := dialProxy(t, addr)
+
+	sendQuery(t, c, "SELECT * FROM users WHERE id = 1")
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("query never reached the shard")
+	}
+	cancel()
+
+	expectTypes(t, c, protocol.MsgCommandComplete, protocol.MsgReadyForQuery)
+	expectAdminShutdown(t, c)
+	waitServe(t, done, time.Second)
+}
+
+// A conn that never sent a startup message ends at shutdown and does not hold Serve open.
+// A FATAL before the close is allowed; only the close is checked.
+func TestShutdownConnWithoutStartupEnds(t *testing.T) {
+	p := testProxy("127.0.0.1:1", 5*time.Second)
+	addr, cancel, done := serveProxy(t, p)
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	waitConns(t, p, 1)
+
+	cancel()
+	waitServe(t, done, time.Second)
+
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadAll(c); err != nil {
+		t.Fatalf("reading until close: %v", err)
+	}
+}
+
+// Shutdown with nothing open returns at once, not after the grace period.
+func TestShutdownWithoutSessionsReturnsAtOnce(t *testing.T) {
+	p := testProxy("127.0.0.1:1", 5*time.Second)
+	_, cancel, done := serveProxy(t, p)
+
+	cancel()
+	waitServe(t, done, time.Second)
 }
 
 // A backend asking for a password must not hang the session.
