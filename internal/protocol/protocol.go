@@ -41,6 +41,7 @@ const (
 	ErrorSeverity         = 'S'
 	ErrorNonLocalSeverity = 'V'
 	ErrorTypeError        = "ERROR"
+	ErrorTypeFatal        = "FATAL"
 	ErrorSqlStateCode     = 'C'
 	ErrorMessage          = 'M'
 
@@ -52,6 +53,7 @@ const (
 	SQLStateConnectionFailure   = "08006"
 	SQLStateQueryCanceled       = "57014"
 	SQLStateInsufficientPriv    = "42501"
+	SQLStateAdminShutdown       = "57P01"
 
 	authOk = 0
 
@@ -241,23 +243,16 @@ func EmptyQueryResponse() *Message {
 	return &Message{Type: MsgEmptyQueryResponse}
 }
 
-// ErrorResponse builds an 'E' message. code is a SQLSTATE, e.g. "0A000".
+// ErrorResponse builds an 'E' message with severity ERROR. code is a SQLSTATE,
+// e.g. "0A000". The session stays usable after it.
 func ErrorResponse(code, message string) *Message {
-	var buf bytes.Buffer
+	return errorResponse(ErrorTypeError, code, message)
+}
 
-	writeField := func(t byte, s string) {
-		buf.WriteByte(t)
-		buf.WriteString(s)
-		buf.WriteByte(0)
-	}
-
-	writeField(ErrorSeverity, ErrorTypeError)
-	writeField(ErrorNonLocalSeverity, ErrorTypeError)
-	writeField(ErrorSqlStateCode, code)
-	writeField(ErrorMessage, message)
-	buf.WriteByte(0) // terminate
-
-	return &Message{Type: MsgErrorResponse, Payload: buf.Bytes()}
+// FatalResponse builds an 'E' message with severity FATAL: the server ends
+// the session after it, and no ReadyForQuery follows.
+func FatalResponse(code, message string) *Message {
+	return errorResponse(ErrorTypeFatal, code, message)
 }
 
 // ErrorCode returns the SQLSTATE from an ErrorResponse, or "" if it has none.
@@ -282,6 +277,26 @@ func ErrorCode(m *Message) string {
 		b = b[1+end+1:]
 	}
 	return ""
+}
+
+// errorResponse writes the severity twice: S may be localized, V never is
+// (protocol 3.0, Postgres 9.6 and later), and clients prefer V when present.
+func errorResponse(severity, code, message string) *Message {
+	var buf bytes.Buffer
+
+	writeField := func(t byte, s string) {
+		buf.WriteByte(t)
+		buf.WriteString(s)
+		buf.WriteByte(0)
+	}
+
+	writeField(ErrorSeverity, severity)
+	writeField(ErrorNonLocalSeverity, severity)
+	writeField(ErrorSqlStateCode, code)
+	writeField(ErrorMessage, message)
+	buf.WriteByte(0) // terminate
+
+	return &Message{Type: MsgErrorResponse, Payload: buf.Bytes()}
 }
 
 func parseParams(b []byte) map[string]string {

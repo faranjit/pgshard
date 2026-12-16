@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"testing"
 )
 
@@ -58,4 +59,60 @@ func TestErrorCode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Both severity fields must match: S may be localized, V never is, and libpq reads V when it is there.
+// A FATAL with S=FATAL and V=ERROR would look like a usable session to one client and a dead one to another.
+func TestErrorResponseFields(t *testing.T) {
+	const shutdown = "terminating connection due to administrator command"
+	tests := []struct {
+		name     string
+		msg      *Message
+		severity string
+		code     string
+		message  string
+	}{
+		{"error", ErrorResponse(SQLStateFeatureNotSupported, "not supported"), "ERROR", "0A000", "not supported"},
+		{"fatal admin shutdown", FatalResponse(SQLStateAdminShutdown, shutdown), "FATAL", "57P01", shutdown},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := errorFields(t, tt.msg)
+			want := map[byte]string{
+				ErrorSeverity:         tt.severity,
+				ErrorNonLocalSeverity: tt.severity,
+				ErrorSqlStateCode:     tt.code,
+				ErrorMessage:          tt.message,
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("fields = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// errorFields decodes an ErrorResponse payload into its fields by type byte.
+// It fails the test if a field is not terminated or the payload does not end
+// with exactly one zero byte.
+func errorFields(t *testing.T, m *Message) map[byte]string {
+	t.Helper()
+	if m.Type != MsgErrorResponse {
+		t.Fatalf("type = %q, want %q", m.Type, MsgErrorResponse)
+	}
+
+	fields := map[byte]string{}
+	b := m.Payload
+	for len(b) > 0 && b[0] != 0 {
+		end := bytes.IndexByte(b[1:], 0)
+		if end < 0 {
+			t.Fatalf("field %q is not terminated", b[0])
+		}
+		fields[b[0]] = string(b[1 : 1+end])
+		b = b[1+end+1:]
+	}
+	if !bytes.Equal(b, []byte{0}) {
+		t.Fatalf("payload ends with %q, want one zero byte", b)
+	}
+	return fields
 }
