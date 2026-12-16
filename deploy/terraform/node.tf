@@ -1,3 +1,10 @@
+locals {
+  # Pinned together: the k3s release and the sha256 of install.sh at that tag.
+  # To move to a newer k3s, change both, then replace the node on purpose.
+  k3s_version           = "v1.37.3+k3s1"
+  k3s_install_sh_sha256 = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"
+}
+
 resource "aws_instance" "node" {
   count                  = var.node_count
   ami                    = var.ami_id
@@ -28,8 +35,14 @@ resource "aws_instance" "node" {
     delete_on_termination = true
   }
 
-  # A changed user data script does nothing to a running node.
-  # Replace the node on purpose with terraform apply -replace (data on it is lost).
+  user_data = templatefile("${path.module}/k3s-install.sh.tftpl", {
+    k3s_version    = local.k3s_version
+    install_sha256 = local.k3s_install_sh_sha256
+  })
+
+  # cloud-init runs user data once, on first boot. Applying a changed script in
+  # place only stops and starts the node; the new script does not run.
+  # To run it, replace the node on purpose with terraform apply -replace (data on it is lost).
   user_data_replace_on_change = false
 
   tags = {
