@@ -78,7 +78,7 @@ an error and keeps its session. If a shard fails halfway through a result, the
 session ends, because the client may already hold part of a response.
 
 **Scatter buffers, then merges.** Every shard runs concurrently under one
-timeout. If any shard fails, the siblings are cancelled and the query fails. A
+timeout. If any shard fails, the siblings are canceled and the query fails. A
 cross-shard `ORDER BY` is merged after each shard has sorted its own rows, and
 `LIMIT` cuts the merge. Streaming merge is future work.
 
