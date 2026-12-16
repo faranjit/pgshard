@@ -51,11 +51,19 @@ func New(cfg *config.Config, router *router.Router, policy *policy.Policy, audit
 	}
 }
 
+// ListenAndServe listens on cfg.ListenAddr and serves until ctx is done.
 func (p *Proxy) ListenAndServe(ctx context.Context) error {
 	listener, err := net.Listen("tcp", p.cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
+
+	return p.Serve(ctx, listener)
+}
+
+// Serve accepts clients on listener until ctx is done, then waits for every session to end.
+// It takes ownership of listener and closes it.
+func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	defer listener.Close()
 
 	go func() {
@@ -70,15 +78,18 @@ func (p *Proxy) ListenAndServe(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
+
 			debugf("Failed to accept client connection: %v", err)
 			continue
 		}
+
 		p.sessions.Add(1)
 		go func() {
 			defer p.sessions.Done()
 			p.handleClient(clientConn)
 		}()
 	}
+
 	p.sessions.Wait()
 	return nil
 }

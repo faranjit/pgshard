@@ -53,7 +53,16 @@ func startSessionWith(t *testing.T, p *Proxy) net.Conn {
 	t.Cleanup(func() { client.Close() })
 	go p.handleClient(server)
 
-	client.SetDeadline(time.Now().Add(5 * time.Second))
+	clientStartup(t, client)
+	return client
+}
+
+// clientStartup sends a StartupMessage for user=test on c and reads the
+// reply up to ReadyForQuery.
+func clientStartup(t *testing.T, c net.Conn) {
+	t.Helper()
+
+	c.SetDeadline(time.Now().Add(5 * time.Second))
 
 	// StartupMessage: length, version 3.0, user=test, terminator.
 	var body bytes.Buffer
@@ -61,12 +70,43 @@ func startSessionWith(t *testing.T, p *Proxy) net.Conn {
 	body.WriteString("user\x00test\x00\x00")
 	startup := make([]byte, 4, 4+body.Len())
 	binary.BigEndian.PutUint32(startup, uint32(4+body.Len()))
-	if _, err := client.Write(append(startup, body.Bytes()...)); err != nil {
+
+	if _, err := c.Write(append(startup, body.Bytes()...)); err != nil {
 		t.Fatal(err)
 	}
 
-	expectTypes(t, client, protocol.MsgAuthentication, protocol.MsgReadyForQuery)
-	return client
+	expectTypes(t, c, protocol.MsgAuthentication, protocol.MsgReadyForQuery)
+}
+
+// serveProxy runs p.Serve on 127.0.0.1:0. It returns the address, a cancel
+// func that starts shutdown, and a channel that gets Serve's result.
+// Cleanup cancels too and waits for Serve, so no test leaves it running.
+func serveProxy(t *testing.T, p *Proxy) (string, context.CancelFunc, <-chan error) {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		done <- p.Serve(ctx, ln)
+	}()
+
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Error("Serve did not return after cancel")
+		}
+	})
+
+	return ln.Addr().String(), cancel, done
 }
 
 func sendQuery(t *testing.T, c net.Conn, sql string) {
@@ -128,6 +168,43 @@ func TestDeadShardKeepsSessionOpen(t *testing.T) {
 		if !bytes.Contains(msgs[0].Payload, []byte(protocol.SQLStateConnectionFailure)) {
 			t.Errorf("error does not carry %s: %q", protocol.SQLStateConnectionFailure, msgs[0].Payload)
 		}
+	}
+}
+
+// Serve accepts a client on a real listener, and returns once ctx is canceled.
+// The drain tests build on this path.
+func TestServeReturnsOnCancel(t *testing.T) {
+	cfg := &config.Config{
+		ShardKey:     "id",
+		QueryTimeout: 5 * time.Second,
+		Shards: []config.ShardConfig{
+			{
+				Name: "shard0",
+				Addr: "127.0.0.1:1",
+			},
+		},
+	}
+	p := New(cfg, router.New("id", 1), policy.New(nil), audit.New(noop.NewLoggerProvider()))
+	addr, cancel, done := serveProxy(t, p)
+
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c.Close()
+	})
+
+	clientStartup(t, c)
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve returned %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancel")
 	}
 }
 
