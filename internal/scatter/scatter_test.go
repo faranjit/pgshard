@@ -30,8 +30,8 @@ func TestMain(m *testing.M) {
 }
 
 // A scatter step span reports what its `end` attribute says: a clean step is Ok, a failed
-// or timed-out one is Error, and a cancelled sibling stays Unset because the proxy, not
-// the shard, cancelled it.
+// or timed-out one is Error, and a canceled sibling stays Unset because the proxy, not
+// the shard, canceled it.
 func TestShardSpanEndStatus(t *testing.T) {
 	tests := []struct {
 		end  string
@@ -41,7 +41,6 @@ func TestShardSpanEndStatus(t *testing.T) {
 		{"error", codes.Error},
 		{"timeout", codes.Error},
 		{"canceled", codes.Unset},
-		{"cancelled", codes.Unset},
 	}
 	for _, tt := range tests {
 		t.Run(tt.end, func(t *testing.T) {
@@ -57,6 +56,14 @@ func TestShardSpanEndStatus(t *testing.T) {
 				t.Fatalf("span status = %v, want %v for end=%q", got, tt.want, tt.end)
 			}
 		})
+	}
+}
+
+func TestEndReasonCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := endReason(ctx); got != "canceled" {
+		t.Fatalf("endReason = %q, want canceled", got)
 	}
 }
 
@@ -144,22 +151,22 @@ func TestMergePicksCause(t *testing.T) {
 			wantMsg:  "shard s0 is unavailable",
 		},
 		{
-			name: "timeout beats cancelled",
+			name: "timeout beats canceled",
 			in: []shardResult{
-				{name: "s0", kind: canceled, err: errors.New("shard s0 was cancelled")},
+				{name: "s0", kind: canceled, err: errors.New("shard s0 was canceled")},
 				{name: "s1", kind: timeout, err: errors.New("shard s1 timed out after 5s")},
 			},
 			wantCode: protocol.SQLStateQueryCanceled,
 			wantMsg:  "shard s1 timed out after 5s",
 		},
 		{
-			name: "cancelled only if that is all",
+			name: "canceled only if that is all",
 			in: []shardResult{
-				{name: "s0", kind: canceled, err: errors.New("shard s0 was cancelled")},
-				{name: "s1", kind: canceled, err: errors.New("shard s1 was cancelled")},
+				{name: "s0", kind: canceled, err: errors.New("shard s0 was canceled")},
+				{name: "s1", kind: canceled, err: errors.New("shard s1 was canceled")},
 			},
 			wantCode: protocol.SQLStateQueryCanceled,
-			wantMsg:  "shard s0 was cancelled",
+			wantMsg:  "shard s0 was canceled",
 		},
 	}
 	for _, tt := range tests {
@@ -375,7 +382,7 @@ func TestClassifyIO(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	kind, err = classifyIO(canceledCtx, "s0", net.ErrClosed, 5*time.Second)
-	if kind != canceled || err.Error() != "shard s0 was cancelled" {
+	if kind != canceled || err.Error() != "shard s0 was canceled" {
 		t.Fatalf("canceled: kind=%s err=%v", kind, err)
 	}
 
