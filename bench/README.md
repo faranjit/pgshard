@@ -1,6 +1,6 @@
 # Keyed-read benchmark
 
-Run `make bench` from the repository root with Make, a POSIX shell and Docker Compose v2. The first run downloads the pinned images and Go modules. Compose starts two PostgreSQL 18.7 shards, builds the current checkout with Go 1.26.11 into a distroless image and runs pgbench 18.7 from a separate client container. A private Compose project keeps the benchmark apart from the development stack. The databases use temporary storage, and the target removes the containers, network and proxy image when it exits.
+Run `make bench` from the repository root with Make, a POSIX shell and Docker Compose v2. The first run downloads the pinned images and Go modules. Compose starts two PostgreSQL 18.7 shards, builds the current checkout with Go 1.26.12 into a distroless image and runs pgbench 18.7 from a separate client container. A private Compose project keeps the benchmark apart from the development stack. The databases use temporary storage, and the target removes the containers, network and proxy image when it exits.
 
 ## Workload
 

@@ -201,7 +201,7 @@ func classifyIO(ctx context.Context, name string, err error, d time.Duration) (s
 		return timeout, fmt.Errorf("shard %s timed out after %s", name, d)
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
-		return canceled, fmt.Errorf("shard %s was cancelled", name)
+		return canceled, fmt.Errorf("shard %s was canceled", name)
 	}
 	return unavailable, fmt.Errorf("shard %s is unavailable", name)
 }
@@ -453,7 +453,7 @@ func spanEnd(span trace.Span, shard, end string) {
 		span.SetAttributes(attribute.String("shard", shard))
 	}
 	span.SetAttributes(attribute.String("end", end))
-	// A cancelled sibling did not fail: the proxy cancelled it, so it stays Unset and the
+	// A canceled sibling did not fail: the proxy canceled it, so it stays Unset and the
 	// trace points at the shard that broke. The description is the fixed `end` value, never
 	// backend text.
 	switch end {
@@ -470,7 +470,7 @@ func endReason(ctx context.Context) string {
 	case context.DeadlineExceeded:
 		return "timeout"
 	case context.Canceled:
-		return "cancelled"
+		return "canceled"
 	default:
 		return "error"
 	}

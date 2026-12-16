@@ -94,7 +94,7 @@ func (e logsExporter) Export(ctx context.Context, records []sdklog.Record) error
 
 // shutdownWithin gives one provider its own time to flush, so a flush stuck
 // on a failing backend for one signal cannot use up the other's time. The
-// signal ctx is already cancelled by now, so each one starts from Background.
+// signal ctx is already canceled by now, so each one starts from Background.
 func shutdownWithin(name string, d time.Duration, shutdown func(context.Context) error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()

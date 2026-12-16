@@ -233,8 +233,8 @@ func TestQuerySpanStatus(t *testing.T) {
 }
 
 // A shard step span reports what its `end` attribute says: a clean step is Ok, a failed
-// or timed-out one is Error, and a cancelled sibling stays Unset because the proxy, not
-// the shard, cancelled it.
+// or timed-out one is Error, and a canceled sibling stays Unset because the proxy, not
+// the shard, canceled it.
 func TestShardSpanEndStatus(t *testing.T) {
 	tests := []struct {
 		end  string
