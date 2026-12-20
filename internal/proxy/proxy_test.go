@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/faranjit/pgshard/internal/agent"
@@ -394,43 +395,47 @@ func (e *memExporter) record(i int) (sdklog.Record, bool) {
 	return e.records[i], true
 }
 
-// A deny used to log duration_ms 0, because it takes well under a millisecond.
+// A deny can take less than a clock tick. Check zero and a known sub-millisecond
+// duration without depending on the host clock's resolution.
 func TestDenyDurationUs(t *testing.T) {
-	exp := &memExporter{}
-	logs := audit.New(sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp))))
-	go logs.Run()
+	synctest.Test(t, func(t *testing.T) {
+		exp := &memExporter{}
+		logs := audit.New(sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(exp))))
+		go logs.Run()
+		t.Cleanup(logs.Close)
 
-	cfg := &config.Config{
-		ShardKey:     "id",
-		QueryTimeout: 5 * time.Second,
-		Shards:       []config.ShardConfig{{Name: "shard0", Addr: "127.0.0.1:1"}},
-	}
-	// The test session has no agent ID, so it is unknown to this policy and
-	// every query is denied before a shard is dialled.
-	pol := policy.New([]config.AgentConfig{{ID: "reporting-bot", Operations: []string{"*"}, Tables: []string{"*"}}})
-	c := startSessionWith(t, New(cfg, router.New("id", 1), pol, logs))
+		cfg := &config.Config{
+			ShardKey:     "id",
+			QueryTimeout: 5 * time.Second,
+			Shards:       []config.ShardConfig{{Name: "shard0", Addr: "127.0.0.1:1"}},
+		}
+		// The test session has no agent ID, so it is unknown to this policy and
+		// every query is denied before a shard is dialled.
+		pol := policy.New([]config.AgentConfig{{ID: "reporting-bot", Operations: []string{"*"}, Tables: []string{"*"}}})
+		c := startSessionWith(t, New(cfg, router.New("id", 1), pol, logs))
 
-	// The first query in the binary pays a one-time setup cost of a few ms
-	// (measured 4.8ms), which would hide a millisecond regression. Check the
-	// second deny, which takes a few hundred µs.
-	for range 2 {
-		sendQuery(t, c, "SELECT * FROM users WHERE id = 1")
-		expectTypes(t, c, protocol.MsgErrorResponse, protocol.MsgReadyForQuery)
-	}
+		for i, want := range []int64{0, 125} {
+			sendQuery(t, c, "SELECT * FROM users WHERE id = 1")
+			// The proxy records the duration after sending the reply. Hold it
+			// at the net.Pipe write while the test clock advances.
+			synctest.Wait()
+			time.Sleep(time.Duration(want) * time.Microsecond)
+			expectTypes(t, c, protocol.MsgErrorResponse, protocol.MsgReadyForQuery)
 
-	got := map[string]attribute.Value{}
-
-	rec := waitRecord(t, exp, 1)
-	rec.WalkAttributes(func(kv attribute.KeyValue) bool {
-		got[string(kv.Key)] = kv.Value
-		return true
+			got := map[string]attribute.Value{}
+			rec := waitRecord(t, exp, i)
+			rec.WalkAttributes(func(kv attribute.KeyValue) bool {
+				got[string(kv.Key)] = kv.Value
+				return true
+			})
+			if got["decision"].AsString() != audit.DecisionDeny {
+				t.Fatalf("decision = %q, want deny", got["decision"].AsString())
+			}
+			if us := got["duration_us"]; us.Type() != attribute.INT64 || us.AsInt64() != want {
+				t.Errorf("duration_us = %s(%v), want INT64(%d)", us.Type(), us, want)
+			}
+		}
 	})
-	if got["decision"].AsString() != audit.DecisionDeny {
-		t.Fatalf("decision = %q, want deny", got["decision"].AsString())
-	}
-	if us := got["duration_us"].AsInt64(); us <= 0 {
-		t.Errorf("duration_us = %d, want > 0", us)
-	}
 }
 
 // A query that does not parse is a reject. The parser quotes the token it
