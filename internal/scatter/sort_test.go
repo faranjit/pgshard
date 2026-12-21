@@ -1,6 +1,9 @@
 package scatter
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDecodeSortValue(t *testing.T) {
 	tests := []struct {
@@ -15,7 +18,8 @@ func TestDecodeSortValue(t *testing.T) {
 		{"negative", []byte("-3"), oidInt2, sortValue{isInt: true, num: -3}, false},
 		{"text", []byte("a"), oidText, sortValue{text: []byte("a")}, false},
 		{"empty text", []byte{}, oidVarchar, sortValue{text: []byte{}}, false},
-		{"bad int", []byte("x"), oidInt4, sortValue{}, true},
+		{"bad int", []byte("secret_row_value"), oidInt4, sortValue{}, true},
+		{"overflow int", []byte("99999999999999999999999"), oidInt8, sortValue{}, true},
 		{"numeric rejected", []byte("1.5"), 1700, sortValue{}, true},
 	}
 
@@ -24,6 +28,8 @@ func TestDecodeSortValue(t *testing.T) {
 		if tt.wantErr {
 			if err == nil {
 				t.Errorf("%s: expected error, got nil", tt.name)
+			} else if len(tt.raw) > 0 && strings.Contains(err.Error(), string(tt.raw)) {
+				t.Errorf("%s: error %q leaked raw row value %q", tt.name, err.Error(), string(tt.raw))
 			}
 			continue
 		}

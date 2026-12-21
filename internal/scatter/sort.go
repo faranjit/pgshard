@@ -3,6 +3,7 @@ package scatter
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"strconv"
 )
@@ -41,7 +42,10 @@ func decodeSortValue(raw []byte, oid uint32) (sortValue, error) {
 	case oidInt2, oidInt4, oidInt8:
 		n, err := strconv.ParseInt(string(raw), 10, 64)
 		if err != nil {
-			return sortValue{}, fmt.Errorf("integer sort value %q: %w", raw, err)
+			if errors.Is(err, strconv.ErrRange) {
+				return sortValue{}, fmt.Errorf("integer sort value out of range for type oid %d", oid)
+			}
+			return sortValue{}, fmt.Errorf("invalid integer sort value for type oid %d", oid)
 		}
 		return sortValue{isInt: true, num: n}, nil
 	case oidText, oidVarchar, oidBPChar:
