@@ -276,18 +276,16 @@ These are real and mostly known:
 - **Config does not reload.** Changing `pgshard.yaml` needs a restart.
 - **OTLP export is best effort.** Spans and audit records are batched and sent
   off the query path, so a slow or stopped backend does not stall queries. The
-  cost is that they can be lost. A batch sent to a backend that refuses the
-  connection is dropped with no retry. When the queue (2048) is full:
+  cost is that they can be lost. When the backend refuses the connection, a
+  batch of log records is dropped with no retry. A batch of spans is retried,
+  then dropped after 10s (`OTEL_EXPORTER_OTLP_TIMEOUT`). When the queue (2048)
+  is full:
   - log records: the oldest are dropped, and a "dropped log records" warning
     goes to stderr.
   - spans: new spans are dropped with no warning.
   On shutdown pgshard waits at most
   5s per signal to flush, so 10s with both failing. The audit JSON line on stdout is the durable record. The log
   exporter (`otlploghttp`) is not v1 yet, so its API may still change.
-- **A scatter shard error can still look like success.** When one shard
-  rejects a fan-out query, the audit record has no SQLSTATE and the query
-  span is Ok. The keyed path reads the shard's SQLSTATE. Scatter does not
-  yet (#28).
 - **An interrupted reply is Error on the span only.** If a shard or the
   client drops mid-reply, the query span is Error, but the audit record
   reads as a clean allow with no SQLSTATE (#32).
