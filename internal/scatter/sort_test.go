@@ -1,22 +1,29 @@
 package scatter
 
-import "testing"
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+)
 
 func TestDecodeSortValue(t *testing.T) {
 	tests := []struct {
-		name    string
-		raw     []byte
-		oid     uint32
-		want    sortValue
-		wantErr bool
+		name      string
+		raw       []byte
+		oid       uint32
+		want      sortValue
+		wantErr   bool
+		wantIsErr error
 	}{
-		{"null", nil, oidInt4, sortValue{null: true}, false},
-		{"int beats text order", []byte("10"), oidInt8, sortValue{isInt: true, num: 10}, false},
-		{"negative", []byte("-3"), oidInt2, sortValue{isInt: true, num: -3}, false},
-		{"text", []byte("a"), oidText, sortValue{text: []byte("a")}, false},
-		{"empty text", []byte{}, oidVarchar, sortValue{text: []byte{}}, false},
-		{"bad int", []byte("x"), oidInt4, sortValue{}, true},
-		{"numeric rejected", []byte("1.5"), 1700, sortValue{}, true},
+		{"null", nil, oidInt4, sortValue{null: true}, false, nil},
+		{"int beats text order", []byte("10"), oidInt8, sortValue{isInt: true, num: 10}, false, nil},
+		{"negative", []byte("-3"), oidInt2, sortValue{isInt: true, num: -3}, false, nil},
+		{"text", []byte("a"), oidText, sortValue{text: []byte("a")}, false, nil},
+		{"empty text", []byte{}, oidVarchar, sortValue{text: []byte{}}, false, nil},
+		{"bad int", []byte("secret_row_value"), oidInt4, sortValue{}, true, strconv.ErrSyntax},
+		{"overflow int", []byte("99999999999999999999999"), oidInt8, sortValue{}, true, strconv.ErrRange},
+		{"numeric rejected", []byte("1.5"), 1700, sortValue{}, true, nil},
 	}
 
 	for _, tt := range tests {
@@ -24,6 +31,13 @@ func TestDecodeSortValue(t *testing.T) {
 		if tt.wantErr {
 			if err == nil {
 				t.Errorf("%s: expected error, got nil", tt.name)
+			} else {
+				if len(tt.raw) > 0 && strings.Contains(err.Error(), string(tt.raw)) {
+					t.Errorf("%s: error %q leaked raw row value %q", tt.name, err.Error(), string(tt.raw))
+				}
+				if tt.wantIsErr != nil && !errors.Is(err, tt.wantIsErr) {
+					t.Errorf("%s: errors.Is(%v, %v) = false", tt.name, err, tt.wantIsErr)
+				}
 			}
 			continue
 		}
